@@ -1,0 +1,35 @@
+.DS_Store
+.directory
+.idea/
+.vscode/
+
+# Dependencies and build output
+node_modules/
+dist/
+dev-dist/
+build/
+.dart_tool/
+*.local
+
+# Secrets and local config
+.env
+.env.*
+*.pem
+*.key
+*.keystore
+*.jks
+key.properties
+.vapid.json
+local.properties
+
+# Android app stays local / in a separate private repository
+/app/
+
+# Local artifacts not needed in the repository
+*.apk
+*.zip
+*.odt
+photo_*.jpg
+vibe_images/
+Skills/
+TabletkaOn*.html
