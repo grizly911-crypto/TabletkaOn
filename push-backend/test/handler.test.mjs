@@ -173,6 +173,15 @@ test('unsubscribe deletes subscription', async () => {
   assert.equal((await store.list()).length, 0);
 });
 
+test('stale index entries without a stored record are pruned on tick', async () => {
+  const { handler, store } = makeHarness();
+  await store.addToIndex('ghost');
+  const tick = await handler({});
+  assert.equal(tick.checked, 1);
+  assert.equal(tick.removed, 0);
+  assert.deepEqual(await store.list(), []);
+});
+
 test('rejects malformed sync bodies and wrong methods', async () => {
   const { handler } = makeHarness();
   const bad = await handler(httpEvent('POST', 'sync', { body: { subscription: { endpoint: 'https://evil.example/x' }, schedule: SCHEDULE } }));

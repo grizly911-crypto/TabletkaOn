@@ -51,7 +51,7 @@ function createUnavailableStore() {
   const fail = async () => {
     throw new Error('Storage is not configured (S3_BUCKET / AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY)');
   };
-  return { get: fail, put: fail, del: fail, list: fail };
+  return { get: fail, put: fail, del: fail, list: fail, addToIndex: fail, removeFromIndex: fail };
 }
 
 function createUnavailableSender(message) {
@@ -129,13 +129,18 @@ function resolveAction(event) {
 export async function processSubscriptions({ store, sender, config, nowMs, logger = console }) {
   const keys = await store.list();
   const summary = { checked: keys.length, sent: 0, removed: 0, errors: 0 };
+  const unregisterKeys = [];
   let cursor = 0;
   const workers = Array.from({ length: Math.min(SEND_CONCURRENCY, keys.length) }, async () => {
     while (cursor < keys.length) {
       const key = keys[cursor++];
       try {
         const record = await store.get(key);
-        if (!record || !record.endpoint || !record.keys || !record.schedule) continue;
+        if (!record) {
+          unregisterKeys.push(key);
+          continue;
+        }
+        if (!record.endpoint || !record.keys || !record.schedule) continue;
         const cleanedSent = pruneSent(record.sent || {}, nowMs);
         const due = findDueOccurrences({ ...record, sent: cleanedSent }, nowMs, config.dueWindowMs);
         if (due.length === 0) continue;
@@ -160,6 +165,7 @@ export async function processSubscriptions({ store, sender, config, nowMs, logge
             summary.sent++;
           } else if (res.statusCode === 404 || res.statusCode === 410) {
             await store.del(key);
+            unregisterKeys.push(key);
             summary.removed++;
             gone = true;
             break;
@@ -179,6 +185,14 @@ export async function processSubscriptions({ store, sender, config, nowMs, logge
     }
   });
   await Promise.all(workers);
+  if (unregisterKeys.length > 0) {
+    try {
+      await store.removeFromIndex(unregisterKeys);
+    } catch (err) {
+      summary.errors++;
+      logger.error?.('subscription index update failed', { error: String(err?.message ?? err) });
+    }
+  }
   return summary;
 }
 
@@ -234,13 +248,16 @@ export function createHandler({ config, store, sender, now = () => Date.now(), l
           sent: pruneSent(existing?.sent || {}, nowMs),
         };
         await store.put(key, record);
+        await store.addToIndex(key);
         return jsonResponse(200, { ok: true }, cors);
       }
 
       if (action === 'unsubscribe' && method === 'POST') {
         const body = readJsonBody(event);
         const endpoint = validateEndpoint(body.endpoint, { allowAnyHost: config.allowAnyPushHost });
-        await store.del(subscriptionKeyFor(endpoint));
+        const key = subscriptionKeyFor(endpoint);
+        await store.del(key);
+        await store.removeFromIndex([key]);
         return jsonResponse(200, { ok: true }, cors);
       }
 
